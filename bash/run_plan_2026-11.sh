@@ -8,6 +8,7 @@
 #   B  run_plan_b_rate_curves.sh     current regime, 6 datasets: RE and random at 10/40/60%      ~79 h
 #   C  run_plan_c_legacy_anchor.sh   legacy regime, 19 datasets: biO-IS + No-IS, 1 run each      ~41 h
 #   D  run_plan_d_roberta.sh         RoBERTa, current regime, 4 datasets                         ~20-30 h
+#   E  run_plan_e_legacy_esae.sh     legacy regime, 19 datasets: ESAE + random at ESAE rate      ~118 h
 # Decision and estimates: IC/notes/decisions/2026-11-16_resposta-do-marcos.md
 #
 # What this script adds over running the blocks by hand:
@@ -38,7 +39,7 @@ export ROOT_DIR
 export RESULTS_BASE="${RESULTS_BASE:-${ROOT_DIR}/results}"
 export DATASETS_DIR="${DATASETS_DIR:-${ROOT_DIR}/datasets}"
 export MATCH_SELECTION_DIR="${MATCH_SELECTION_DIR:-${ROOT_DIR}/results/jina-results/jina-v5/instance_selection/selection}"
-BLOCKS="${BLOCKS:-A B C D}"
+BLOCKS="${BLOCKS:-A B C D E}"
 EXPECTED_MACHINE="${EXPECTED_MACHINE:-e6463628b158}"
 ALLOW_OTHER_MACHINE="${ALLOW_OTHER_MACHINE:-0}"
 RETRY_FAILED="${RETRY_FAILED:-1}"
@@ -53,6 +54,7 @@ declare -A BLOCK_SCRIPT=(
     [B]=run_plan_b_rate_curves.sh
     [C]=run_plan_c_legacy_anchor.sh
     [D]=run_plan_d_roberta.sh
+    [E]=run_plan_e_legacy_esae.sh
 )
 # Every dataset any block touches (C covers the 19)
 ALL_DATASETS="mpqa trec sst2 twitter vader_movie movie_review sst1 pang_movie subj yelp_reviews wos5736 reuters90 webkb wos11967 ohsumed 20ng acm dblp books"
@@ -73,7 +75,7 @@ say "Plan 2026-11 — blocks: ${BLOCKS}"
 errors=()
 
 for block in ${BLOCKS}; do
-    [[ -n "${BLOCK_SCRIPT[${block}]:-}" ]] || errors+=("unknown block '${block}' (use A B C D)")
+    [[ -n "${BLOCK_SCRIPT[${block}]:-}" ]] || errors+=("unknown block '${block}' (use A B C D E)")
 done
 
 machine="$(hostname)"
