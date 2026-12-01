@@ -83,13 +83,16 @@ class BIOIS(InstanceSelectionMixin):
 
     def __init__(self, beta = 0.0,
                        theta = 0.0,
-                       maxreduction = 1.0):
+                       maxreduction = 1.0,
+                       random_state = None):
         
         self.beta = beta
         self.theta = theta 
         self.maxreduction = maxreduction
+        self.random_state = random_state
         
         self.sample_indices_ = []
+        self._rng = None
 
         
     def fitting_alpha(self, X, y):
@@ -104,7 +107,8 @@ class BIOIS(InstanceSelectionMixin):
         probaEveryone = np.zeros((nrows,ncolumns))
 
         #sss = StratifiedShuffleSplit(n_splits=5, train_size=.8, random_state=0)
-        sss = StratifiedKFold(n_splits=5, shuffle=True, random_state=0)
+        skf_seed = 0 if self._rng is None else int(self._rng.randint(0, 2**31 - 1))
+        sss = StratifiedKFold(n_splits=5, shuffle=True, random_state=skf_seed)
 
         splits = []
         for train_index, val_index in sss.split(X, y):
@@ -158,25 +162,36 @@ class BIOIS(InstanceSelectionMixin):
     def identifyNoiseByLowerNNEntropy(self, X, y):
         # print("identifyNoiseByLowerNNEntropy")
         wrongpredictedIdx = y != self._pred
+        nwrong = int(np.sum(wrongpredictedIdx))
+        ntoremove = int(self.theta * nwrong)
+        if nwrong == 0 or ntoremove == 0:
+            return np.array([], dtype=int)
        
         nnentropy = [stats.entropy(_) for _ in self._probaEveryone[wrongpredictedIdx]]
-        nnentropy = np.array(nnentropy)
+        nnentropy = np.array(nnentropy, dtype=float)
 
-        nnentropy = (nnentropy-nnentropy.min())/(nnentropy.max()-nnentropy.min())
-        nnentropy = 1. - nnentropy
+        entropy_span = nnentropy.max() - nnentropy.min()
+        if entropy_span > 0:
+            nnentropy = (nnentropy - nnentropy.min()) / entropy_span
+            nnentropy = 1. - nnentropy
+            total = nnentropy.sum()
+            nnentropy = nnentropy / total if total > 0 else np.full(nwrong, 1.0 / nwrong)
+        else:
+            nnentropy = np.full(nwrong, 1.0 / nwrong)
 
-        nnentropy /= nnentropy.sum()
-
-        proba_toremove = np.zeros(X.shape[0])
+        proba_toremove = np.zeros(X.shape[0], dtype=float)
         proba_toremove[wrongpredictedIdx] = nnentropy
 
-        nwrong = sum(wrongpredictedIdx)
-        ntoremove = int(self.theta * nwrong)
+        n_nonzero = int(np.count_nonzero(proba_toremove > 0))
+        ntoremove = min(ntoremove, n_nonzero)
+        if ntoremove == 0:
+            return np.array([], dtype=int)
 
-        idx_choice_to_remove = np.random.choice(a=list(range(X.shape[0])),
-                                                size=ntoremove,
-                                                replace=False,
-                                                p=proba_toremove)
+        chooser = np.random if self._rng is None else self._rng
+        idx_choice_to_remove = chooser.choice(a=list(range(X.shape[0])),
+                                              size=ntoremove,
+                                              replace=False,
+                                              p=proba_toremove)
 
         return idx_choice_to_remove
 
@@ -187,11 +202,16 @@ class BIOIS(InstanceSelectionMixin):
         # Choosing the instances to be removed based on either alpha distibution and beta rate.
         n_training_samples = len(alpha)
         n_samples_to_remove = int(n_training_samples * beta)
+        n_nonzero = int(np.count_nonzero(alpha > 0))
+        n_samples_to_remove = min(n_samples_to_remove, n_nonzero)
+        if n_samples_to_remove == 0:
+            return np.array([], dtype=int)
         
-        idx_choice_to_remove = np.random.choice(a=list(range(n_training_samples)),
-                                                size=n_samples_to_remove,
-                                                replace=False,
-                                                p=alpha)
+        chooser = np.random if self._rng is None else self._rng
+        idx_choice_to_remove = chooser.choice(a=list(range(n_training_samples)),
+                                              size=n_samples_to_remove,
+                                              replace=False,
+                                              p=alpha)
         
         return idx_choice_to_remove
    
@@ -219,6 +239,13 @@ class BIOIS(InstanceSelectionMixin):
 
         # Check the X, y dimensions
         X, y = check_X_y(X, y, accept_sparse="csr")
+
+        if self.random_state is None:
+            self._rng = None
+        elif isinstance(self.random_state, np.random.RandomState):
+            self._rng = self.random_state
+        else:
+            self._rng = np.random.RandomState(self.random_state)
 
         len_original_y = len(y)
         self.mask = np.ones(y.size, dtype=bool)

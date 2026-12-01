@@ -1,3 +1,6 @@
+import json
+import os
+from pathlib import Path
 import time
 from typing import Any, Optional
 
@@ -125,6 +128,9 @@ def make_early_stopping(regime: str, max_patience: int, min_delta: float):
 
 class SLMClassifier(BaseEstimator, ClassifierMixin):
 
+    # Tracks per-process fold index for (model_tag, dataset) only when snapshot_epochs is enabled.
+    _fold_counters: dict[tuple[str, str], int] = {}
+
     def __init__(self, model_config: dict[str, Any], dataset: str) -> None:
         self.model_config = model_config
         self.dataset = dataset
@@ -143,6 +149,16 @@ class SLMClassifier(BaseEstimator, ClassifierMixin):
         if self.training_regime not in REGIMES:
             raise ValueError(f"model.training_args.regime must be one of {REGIMES}, got {self.training_regime!r}")
         self.early_stop_metric: str = EARLY_STOPPING[self.training_regime].metric
+
+        raw_snapshots = model_config['training_args'].get('snapshot_epochs', []) or []
+        self.snapshot_epochs: list[int] = sorted({int(e) for e in raw_snapshots})
+        if any(e < 1 for e in self.snapshot_epochs):
+            raise ValueError(f"model.training_args.snapshot_epochs must contain positive integers, got {self.snapshot_epochs!r}")
+        self._snapshot_states: dict[int, dict[str, Any]] = {}
+        self._snapshot_weights: dict[int, dict[str, torch.Tensor]] = {}
+        self.snapshot_results: Optional[dict[str, Any]] = None
+        self._snapshot_dir: Optional[str] = None
+        self._snapshot_fold: Optional[int] = None
 
         self.full_finetuning: bool = True
         self.epoch_id: int = 0
@@ -169,7 +185,7 @@ class SLMClassifier(BaseEstimator, ClassifierMixin):
             max_length=self.max_len,
         )
 
-        if self.model_tag in ('roberta', 'bart'):
+        if self.model_tag in ('roberta', 'bart') or self.model_tag.startswith('roberta_'):
             tokenizer.add_prefix_space = True
 
         print("[load] model and tokenizer ready.")
@@ -203,6 +219,9 @@ class SLMClassifier(BaseEstimator, ClassifierMixin):
         self.training_loss: list[float] = []
         self.validation_loss: list[float] = []
         self.validation_f1: list[float] = []
+        self._snapshot_states = {}
+        self._snapshot_weights = {}
+        self.snapshot_results = None
         stopper = make_early_stopping(self.training_regime, self.max_patience, self.min_val_epoch_impro_delta)
         best_weights: Optional[dict[str, torch.Tensor]] = None
         self.best_epoch: int = 0
@@ -284,9 +303,13 @@ class SLMClassifier(BaseEstimator, ClassifierMixin):
                 print(f"  checkpoint : {stopper.describe_improvement()}")
             else:
                 print(f"  patience   : {stopper.patience}/{self.max_patience}")
-                if stopper.should_stop:
-                    print(f"\n[fit] early stopping triggered at epoch {self.epoch_id}.")
-                    break
+
+            if self.snapshot_epochs and self.epoch_id in self.snapshot_epochs:
+                self._capture_snapshot(self.epoch_id, stopper, best_weights, train_start=self._time_to_train)
+
+            if stopper.should_stop:
+                print(f"\n[fit] early stopping triggered at epoch {self.epoch_id}.")
+                break
 
         print("-" * 70)
         if best_weights is not None:
@@ -298,8 +321,124 @@ class SLMClassifier(BaseEstimator, ClassifierMixin):
             print(f"[fit] legacy regime: predicting with the last epoch's weights (epoch {self.epoch_id})")
 
         self._time_to_train = time.time() - self._time_to_train
+        if self.snapshot_epochs:
+            self._finalize_snapshots(stopper)
         print(f"[fit] training complete in {self._time_to_train:.1f}s")
         return self
+
+    def _capture_snapshot(
+        self,
+        cap: int,
+        stopper,
+        best_weights: Optional[dict[str, torch.Tensor]],
+        train_start: float,
+    ) -> None:
+        if stopper.restore_best:
+            snap_weights = best_weights
+            snap_best_epoch = self.best_epoch
+        else:
+            snap_weights = {k: v.detach().cpu().clone() for k, v in self.model.state_dict().items()}
+            snap_best_epoch = self.epoch_id
+        self._snapshot_states[cap] = {
+            "epoch_cap": cap,
+            "n_epochs_at_cap": self.epoch_id,
+            "best_epoch": snap_best_epoch,
+            "best_val_metric": float(stopper.best) if stopper.best is not None else None,
+            "elapsed_train_time": time.time() - train_start,
+            "reached_cap": True,
+        }
+        if snap_weights is not None:
+            self._snapshot_weights[cap] = snap_weights
+        print(f"  [snapshot] captured cap={cap} (best_epoch={snap_best_epoch})")
+
+    def _finalize_snapshots(self, stopper) -> None:
+        for cap in self.snapshot_epochs:
+            if cap not in self._snapshot_states:
+                self._snapshot_states[cap] = {
+                    "epoch_cap": cap,
+                    "n_epochs_at_cap": self.epoch_id,
+                    "best_epoch": self.best_epoch,
+                    "best_val_metric": float(stopper.best) if stopper.best is not None else None,
+                    "elapsed_train_time": self._time_to_train,
+                    "reached_cap": False,
+                }
+            state = self._snapshot_states[cap]
+            continued = self.epoch_id > cap
+            state["continued_past_cap"] = continued
+            if not continued:
+                same_as_final = True
+            elif stopper.restore_best:
+                same_as_final = state["best_epoch"] == self.best_epoch
+            else:
+                same_as_final = False
+            state["same_as_final"] = same_as_final
+            if same_as_final:
+                self._snapshot_weights.pop(cap, None)
+
+        if self._snapshot_fold is None:
+            key = (self.model_tag, self.dataset)
+            self._snapshot_fold = SLMClassifier._fold_counters.get(key, 0)
+            SLMClassifier._fold_counters[key] = self._snapshot_fold + 1
+
+    def _resolve_snapshot_dir(self) -> Optional[Path]:
+        if self._snapshot_dir is not None:
+            return Path(self._snapshot_dir)
+        results_dir = os.environ.get("RESULTS_DIR", "/app/results")
+        candidate = Path(results_dir) / "classificacao" / "output" / self.model_tag / self.dataset
+        if candidate.is_dir():
+            return candidate
+        return None
+
+    def _predict_logits(self, data_loader_test: DataLoader) -> np.ndarray:
+        self.model.eval()
+        torch_logits: list[np.ndarray] = []
+        for batch in data_loader_test:
+            batch = {k: v.type(torch.long).to(self.device) for k, v in batch.items()}
+            with torch.no_grad():
+                outputs = self.model(**batch)
+                logits = outputs[0]
+            torch_logits.append(logits.detach().cpu().numpy())
+        return np.concatenate(torch_logits)
+
+    def _evaluate_and_save_snapshots(self, data_loader_test: DataLoader) -> None:
+        caps_to_eval = [
+            cap for cap in self.snapshot_epochs
+            if not self._snapshot_states[cap]["same_as_final"] and cap in self._snapshot_weights
+        ]
+        if caps_to_eval:
+            final_weights = {k: v.detach().cpu().clone() for k, v in self.model.state_dict().items()}
+            try:
+                for cap in caps_to_eval:
+                    self.model.load_state_dict(self._snapshot_weights[cap])
+                    snap_proba = self.softmax(self._predict_logits(data_loader_test))
+                    self._snapshot_states[cap]["y_pred"] = np.argmax(snap_proba, axis=-1).tolist()
+            finally:
+                self.model.load_state_dict(final_weights)
+        self._snapshot_weights.clear()
+
+        payload = {
+            "fold": self._snapshot_fold,
+            "model_tag": self.model_tag,
+            "dataset": self.dataset,
+            "num_max_epochs": self.num_max_epochs,
+            "n_epochs": self.epoch_id,
+            "best_epoch": self.best_epoch,
+            "early_stop_metric": self.early_stop_metric,
+            "training_regime": self.training_regime,
+            "training_loss": [float(x) for x in self.training_loss],
+            "validation_loss": [float(x) for x in self.validation_loss],
+            "validation_f1": [float(x) for x in self.validation_f1],
+            "snapshots": {str(cap): dict(self._snapshot_states[cap]) for cap in self.snapshot_epochs},
+        }
+        self.snapshot_results = payload
+
+        out_dir = self._resolve_snapshot_dir()
+        if out_dir is not None:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_path = out_dir / f"snapshots.fold_{self._snapshot_fold}.json"
+            with open(out_path, "w") as fh:
+                json.dump(payload, fh, indent=2)
+            print(f"[snapshot] saved {out_path}")
 
     def softmax(self, x: np.ndarray) -> np.ndarray:
         return np.exp(x) / np.sum(np.exp(x), axis=1, keepdims=True)
@@ -318,18 +457,12 @@ class SLMClassifier(BaseEstimator, ClassifierMixin):
         self._time_to_predict: float = time.time()
         data_loader_test: DataLoader = prepare_inference_datasets(X, self.tokenizer, self.max_len, self.batch_size)
 
-        self.model.eval()
-        torch_logits: list[np.ndarray] = []
-
-        for batch in data_loader_test:
-            batch = {k: v.type(torch.long).to(self.device) for k, v in batch.items()}
-            with torch.no_grad():
-                outputs = self.model(**batch)
-                logits = outputs[0]
-            torch_logits.append(logits.detach().cpu().numpy())
-
-        proba = self.softmax(np.concatenate(torch_logits))
+        proba = self.softmax(self._predict_logits(data_loader_test))
         self._time_to_predict = time.time() - self._time_to_predict
+
+        if self.snapshot_epochs:
+            self._evaluate_and_save_snapshots(data_loader_test)
+
         return proba
 
     def representation(self, X: Documents) -> list[list[float]]:
@@ -353,14 +486,14 @@ class SLMClassifier(BaseEstimator, ClassifierMixin):
             with torch.no_grad():
                 if self.model_tag == 'bert':
                     outputs = self.model.bert(**batch)['pooler_output']
-                elif self.model_tag == 'roberta':
+                elif self.model_tag == 'roberta' or self.model_tag.startswith('roberta_'):
                     outputs = self.model.roberta(**batch)['last_hidden_state']
                 elif self.model_tag == 'bart':
                     outputs = self.model(**batch).encoder_last_hidden_state
 
             outputs = outputs.cpu().detach().numpy().tolist()
             for out in outputs:
-                if self.model_tag in ('roberta', 'bart'):
+                if self.model_tag in ('roberta', 'bart') or self.model_tag.startswith('roberta_'):
                     out = np.mean(out, axis=0).tolist()
                 rep_list.append(out)
 
