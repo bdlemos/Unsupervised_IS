@@ -106,6 +106,9 @@ class TestMatchedRegistry:
         ("fx-matchbiois-global", "biois"),
         ("fx-matchbiois-cells", "biois"),
         ("fx-matche2sc-re", "e2sc"),
+        ("fx-matche2sc-is-global", "e2sc-is"),
+        ("fx-matche2sc-is-cells", "e2sc-is"),
+        ("fx-matchcnn-is-global", "cnn-is"),
         ("fx-r20-global", None),
         ("fx-entropy-re", None),
         ("fx-matchbiois", None),           # no selection
@@ -120,6 +123,12 @@ class TestMatchedRegistry:
         selector = run_generateSplit.get_selector(f"fx-matchbiois-{selection}")
 
         assert (selector.rate, selector.selection) == ("matched", selection)
+
+    @pytest.mark.parametrize("method", ["fx-matche2sc-global", "fx-matche2sc-is-global"])
+    def test_get_selector_builds_matched_e2sc_cell(self, method):
+        selector = run_generateSplit.get_selector(method)
+
+        assert (selector.rate, selector.selection) == ("matched", "global")
 
 
 class TestMatchedSelectionRun:
@@ -166,6 +175,20 @@ class TestMatchedSelectionRun:
         selected = kept_per_fold(run_matched(monkeypatch, root, f"{METHOD}-seed1"), f"{METHOD}-seed1")
 
         assert selected[0] != sorted(reference.loc[0].train_idxs)
+
+    def test_hyphenated_reference_e2sc_is_matches_counts(self, tmp_path, monkeypatch):
+        splits = make_dataset(tmp_path)
+        reference_kept = write_reference(tmp_path, splits, reference="e2sc-is")
+        method = "fx-matche2sc-is-global-seed1"
+
+        outdir = run_matched(monkeypatch, tmp_path, method)
+
+        params = json.load(open(outdir / f"split_{FOLDS}_{method}_params.json"))
+        for fold in range(FOLDS):
+            kept = len(load_split(outdir, method).loc[fold].train_idxs)
+            assert kept == reference_kept[fold]
+            match = params["folds"][fold]["match"]
+            assert (match["reference"], match["target_n_kept"]) == ("e2sc-is", reference_kept[fold])
 
 
 class TestMatchedReferenceErrors:

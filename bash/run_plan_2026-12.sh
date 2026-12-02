@@ -1,12 +1,13 @@
 #!/bin/bash
 # ══════════════════════════════════════════════════════════════════════════════
-# Plan 2026-12: SIGIR'27 review response GPU queue (G1 -> G2 -> G3), back to back
+# Plan 2026-12: SIGIR'27 review response GPU queue (G2 -> G3 -> G1 -> G4), back to back
 # ══════════════════════════════════════════════════════════════════════════════
 #
-# Blocks (each also runs alone; see its script):
-#   G1  run_plan_g1_roberta8.sh     RoBERTa-base, current regime, 8 datasets, 20-ep cap + ep-10 snapshot  ~28 h
+# Blocks in Marcos' priority order (each also runs alone; see its script):
 #   G2  run_plan_g2_biois_tfidf.sh  biO-IS on per-fold TF-IDF (3 seeds) + matched random x3, ModernBERT   ~33 h
 #   G3  run_plan_g3_el2n.sh         EL2N (2-ep probe x3) at biO-IS rate, 8 datasets, ModernBERT           ~12 h
+#   G1  run_plan_g1_roberta8.sh     RoBERTa-base, current regime, 8 datasets, 20-ep cap + ep-10 snapshot  ~28 h
+#   G4  run_plan_g4_e2sc19.sh       E2SC (`e2sc-is`) + matched random x3, legacy ModernBERT, 19 datasets  ~25 h
 #   M   (optional, CPU-only)        D-R2 mechanism analysis (per-class removal + Jaccard overlap)         <1 min
 # Decision and estimates: IC/notes/decisions/2026-12-01_plano-resposta-revisao.md
 #
@@ -38,7 +39,7 @@ export ROOT_DIR
 export RESULTS_BASE="${RESULTS_BASE:-${ROOT_DIR}/results}"
 export DATASETS_DIR="${DATASETS_DIR:-${ROOT_DIR}/datasets}"
 export MATCH_SELECTION_DIR="${MATCH_SELECTION_DIR:-${ROOT_DIR}/results/jina-results/jina-v5/instance_selection/selection}"
-BLOCKS="${BLOCKS:-G1 G2 G3}"
+BLOCKS="${BLOCKS:-G2 G3 G1 G4}"
 EXPECTED_MACHINE="${EXPECTED_MACHINE:-e6463628b158}"
 ALLOW_OTHER_MACHINE="${ALLOW_OTHER_MACHINE:-0}"
 RETRY_FAILED="${RETRY_FAILED:-1}"
@@ -46,16 +47,18 @@ PLAN_DIR="${RESULTS_BASE}/plan-2026-12"
 LOG_DIR="${PLAN_DIR}/logs"
 STATUS_FILE="${PLAN_DIR}/status.tsv"
 # Model config and selection seeds are set by each block; never inherit them from the caller
-unset MODEL_CONFIG SEEDS INCLUDE_NO_IS ANCHOR_DATASETS DATASETS RATES SELECTIONS RESULTS_DIR STEPS PROBE_EPOCHS PROBE_SEEDS
+unset MODEL_CONFIG SEEDS INCLUDE_NO_IS ANCHOR_DATASETS DATASETS RATES SELECTIONS RESULTS_DIR STEPS PROBE_EPOCHS PROBE_SEEDS REFERENCE
 
 declare -A BLOCK_SCRIPT=(
     [G1]="${SCRIPT_DIR}/run_plan_g1_roberta8.sh"
     [G2]="${SCRIPT_DIR}/run_plan_g2_biois_tfidf.sh"
     [G3]="${SCRIPT_DIR}/run_plan_g3_el2n.sh"
+    [G4]="${SCRIPT_DIR}/run_plan_g4_e2sc19.sh"
     [M]="${IC_ROOT}/experiments/2026-12_mechanism-analysis/run_mechanism_analysis.sh"
 )
-# The 8 controlled datasets
+# The 8 controlled datasets, and the 19 legacy datasets (checked when G4 is in BLOCKS)
 CONTROLLED_DATASETS="yelp_reviews trec webkb mpqa sst1 reuters90 ohsumed 20ng"
+LEGACY19_DATASETS="mpqa trec sst2 twitter vader_movie movie_review sst1 pang_movie subj yelp_reviews wos5736 reuters90 webkb wos11967 ohsumed 20ng acm dblp books"
 
 if [[ -x "/app/venv/bin/python" ]]; then
     PYTHON_BIN="/app/venv/bin/python"
@@ -73,15 +76,19 @@ say "Plan 2026-12 — blocks: ${BLOCKS}"
 errors=()
 
 needs_gpu=0
+needs_legacy19=0
 for block in ${BLOCKS}; do
     script="${BLOCK_SCRIPT[${block}]:-}"
     if [[ -z "${script}" ]]; then
-        errors+=("unknown block '${block}' (use G1 G2 G3 M)")
+        errors+=("unknown block '${block}' (use G1 G2 G3 G4 M)")
     elif [[ ! -f "${script}" ]]; then
         errors+=("missing script for block '${block}': ${script}")
     fi
     if [[ "${block}" != "M" ]]; then
         needs_gpu=1
+    fi
+    if [[ "${block}" == "G4" ]]; then
+        needs_legacy19=1
     fi
 done
 
@@ -101,7 +108,11 @@ if [[ "${needs_gpu}" == "1" ]]; then
     fi
 fi
 
-for dataset in ${CONTROLLED_DATASETS}; do
+preflight_datasets="${CONTROLLED_DATASETS}"
+if [[ "${needs_legacy19}" == "1" ]]; then
+    preflight_datasets="${LEGACY19_DATASETS}"
+fi
+for dataset in ${preflight_datasets}; do
     [[ -f "${DATASETS_DIR}/${dataset}/texts.txt" ]] || errors+=("missing ${DATASETS_DIR}/${dataset}/texts.txt")
 done
 

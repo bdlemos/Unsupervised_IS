@@ -187,11 +187,11 @@ def get_selector(method: str, args=None):
     return None
 
 
-MATCHED_METHOD = re.compile(r'fx-match([a-z0-9]+)-(re|cells|global)')
+MATCHED_METHOD = re.compile(r'fx-match([a-z0-9]+(?:-[a-z0-9]+)*)-(re|cells|global)')
 
 
 def matched_reference(method):
-    """'fx-matchbiois-global' -> 'biois' (the method whose per-fold kept count is matched); else None."""
+    """'fx-matchbiois-global' -> 'biois', 'fx-matche2sc-is-global' -> 'e2sc-is'; else None."""
     m = MATCHED_METHOD.fullmatch(method)
     return m.group(1) if m else None
 

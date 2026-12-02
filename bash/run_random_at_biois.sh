@@ -45,7 +45,7 @@ ROOT_DIR="${ROOT_DIR:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 DATASETS="${DATASETS:-mpqa,trec,sst2,twitter,vader_movie,movie_review,sst1,pang_movie,subj,yelp_reviews,wos5736,reuters90,webkb,wos11967,ohsumed,20ng,acm,dblp,books}"
 SEEDS="${SEEDS-1 2 3}"   # empty = no random arm
 SELECTIONS="${SELECTIONS:-global}"
-REFERENCE="biois"
+REFERENCE="${REFERENCE:-biois}"
 INPUT_REP="${INPUT_REP:-jina-v5}"
 FOLDS=10
 ANCHOR_DATASETS="${ANCHOR_DATASETS:-}"
@@ -84,22 +84,22 @@ n_methods="${#methods[@]}"
 n_anchor="${#anchor_list[@]}"
 
 echo "═══════════════════════════════════════════════════════════════════"
-echo "  Random at biO-IS rate (${MODEL_CONFIG})"
+echo "  Random at ${REFERENCE} rate (${MODEL_CONFIG})"
 echo "  Datasets:    ${DATASETS}"
 echo "  Seeds:       ${SEEDS:-none (no random arm)}"
 echo "  No-IS:       ${INCLUDE_NO_IS}"
 echo "  Rule:        ${SELECTIONS}"
 echo "  Model:       conf/model/${MODEL_CONFIG}.yaml"
-echo "  biO-IS from: ${MATCH_SELECTION_DIR}/<dataset>/split_${FOLDS}_${REFERENCE}.pkl"
+echo "  Ref from:    ${MATCH_SELECTION_DIR}/<dataset>/split_${FOLDS}_${REFERENCE}.pkl"
 echo "  Selections:  ${n_datasets} datasets × ${n_methods} methods = $((n_datasets * n_methods)) runs ($((n_datasets * n_methods * FOLDS)) fold selections)"
 echo "  Fine-tunings: ${n_datasets} × ${n_methods} × ${FOLDS} folds = $((n_datasets * n_methods * FOLDS))"
 if [[ "${n_anchor}" -gt 0 ]]; then
-    echo "  Anchor:      biO-IS re-classified on ${ANCHOR_DATASETS}: $((n_anchor * FOLDS)) more fine-tunings"
+    echo "  Anchor:      ${REFERENCE} re-classified on ${ANCHOR_DATASETS}: $((n_anchor * FOLDS)) more fine-tunings"
 fi
 echo "  Results Dir: ${RESULTS_DIR}"
 echo "═══════════════════════════════════════════════════════════════════"
 
-# Every dataset needs its biO-IS split before anything runs
+# Every dataset needs its reference split before anything runs
 missing=()
 # Each dataset once, whether it is in DATASETS, ANCHOR_DATASETS or both
 for dataset in $(printf '%s\n' "${dataset_list[@]}" "${anchor_list[@]}" | awk 'NF && !seen[$0]++'); do
@@ -107,13 +107,13 @@ for dataset in $(printf '%s\n' "${dataset_list[@]}" "${anchor_list[@]}" | awk 'N
     if [[ -f "${reference_split}" ]]; then
         reduction="$(python3 -c "import json,sys; i=json.load(open(sys.argv[1]))['info']; print(f\"{sum(1-k/n for k,n in zip(i['reduced_len'],i['original_len']))/len(i['reduced_len']):.2%}\")" \
             "${MATCH_SELECTION_DIR}/${dataset}/saida_${REFERENCE}.json" 2>/dev/null || echo "?")"
-        echo "  [ok] ${dataset}: biO-IS mean reduction ${reduction}"
+        echo "  [ok] ${dataset}: ${REFERENCE} mean reduction ${reduction}"
     else
         missing+=("${reference_split}")
     fi
 done
 if [[ "${#missing[@]}" -gt 0 ]]; then
-    echo "ERROR: biO-IS selection splits not found (set MATCH_SELECTION_DIR to the folder holding <dataset>/split_${FOLDS}_${REFERENCE}.pkl):"
+    echo "ERROR: ${REFERENCE} selection splits not found (set MATCH_SELECTION_DIR to the folder holding <dataset>/split_${FOLDS}_${REFERENCE}.pkl):"
     printf '  %s\n' "${missing[@]}"
     exit 1
 fi
@@ -155,5 +155,5 @@ fi
 
 echo ""
 echo "═══════════════════════════════════════════════════════════════════"
-echo "  Random at biO-IS rate COMPLETE — results in ${RESULTS_DIR}"
+echo "  Random at ${REFERENCE} rate COMPLETE — results in ${RESULTS_DIR}"
 echo "═══════════════════════════════════════════════════════════════════"
