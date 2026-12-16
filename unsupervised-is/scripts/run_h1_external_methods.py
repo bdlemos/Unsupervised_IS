@@ -38,7 +38,7 @@ _ROOT_DIR = os.path.dirname(_SCRIPT_DIR)
 if _ROOT_DIR not in sys.path:
     sys.path.insert(0, _ROOT_DIR)
 
-from src.utils.general import get_data, get_splits
+from src.utils.general import get_splits
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger(__name__)
@@ -250,9 +250,7 @@ def run_scdp(datasets_dir: str, datasets: list[str], out_dir: str, n_folds: int 
     for ds in datasets:
         with open(os.path.join(datasets_dir, ds, "texts.txt"), "r", encoding="utf-8") as fh:
             texts = [line.rstrip("\n") for line in fh]
-        args = SimpleNamespace(dataset=ds, datasets_dir=datasets_dir, representation="jina-v5", folds=n_folds)
-        X, y = get_data(args)
-        splits = get_splits(args, X, y)
+        splits = get_splits(os.path.join(datasets_dir, ds, "splits", f"split_{n_folds}.pkl"))
 
         for tag, count_key in (("h1-scdp-at-bio", "n_kept_biois"), ("h1-scdp-at-esae", "n_kept_esae_seed1")):
             pkl_path = os.path.join(out_dir, "selection", ds, f"split_{n_folds}_{tag}.pkl")
@@ -261,8 +259,8 @@ def run_scdp(datasets_dir: str, datasets: list[str], out_dir: str, n_folds: int 
                 continue
             tr_g, te_g, loc_l, params = [], [], [], []
             for f in range(n_folds):
-                tr_idx = np.asarray(splits.iloc[f]["train_idxs"], dtype=int)
-                te_idx = np.asarray(splits.iloc[f]["test_idxs"], dtype=int)
+                tr_idx = np.asarray(splits.loc[f].train_idxs, dtype=int)
+                te_idx = np.asarray(splits.loc[f].test_idxs, dtype=int)
                 target_k = int(ref_counts[ds][count_key][f])
                 fold_texts = [texts[i] for i in tr_idx]
                 t0 = time.perf_counter()
@@ -302,13 +300,11 @@ def run_ccs_el2n(
         if not overwrite and os.path.isfile(pkl_path):
             logger.info(f"[CCS-EL2N] {ds}: exists, skipping.")
             continue
-        args = SimpleNamespace(dataset=ds, datasets_dir=datasets_dir, representation="jina-v5", folds=n_folds)
-        X, y = get_data(args)
-        splits = get_splits(args, X, y)
+        splits = get_splits(os.path.join(datasets_dir, ds, "splits", f"split_{n_folds}.pkl"))
         tr_g, te_g, loc_l, params = [], [], [], []
         for f in range(n_folds):
-            tr_idx = np.asarray(splits.iloc[f]["train_idxs"], dtype=int)
-            te_idx = np.asarray(splits.iloc[f]["test_idxs"], dtype=int)
+            tr_idx = np.asarray(splits.loc[f].train_idxs, dtype=int)
+            te_idx = np.asarray(splits.loc[f].test_idxs, dtype=int)
             target_k = int(ref_counts[ds]["n_kept_biois"][f])
             npz_path = os.path.join(el2n_scores_dir, ds, f"fold_{f}_scores.npz")
             if not os.path.isfile(npz_path):

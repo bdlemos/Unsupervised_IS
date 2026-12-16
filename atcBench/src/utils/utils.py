@@ -267,8 +267,8 @@ def get_optional_val(config, fold):
     val_idxs = df_splits.iloc[fold]['val_idxs']
     if val_idxs is None or len(val_idxs) == 0:
         return None, None
-    texts_path = config.data.raw_texts_path
-    scores_path = config.data.raw_scores_path
+    texts_path = config.data.texts_path
+    scores_path = config.data.scores_path
     with open(texts_path, 'r', encoding='utf-8') as f:
         texts = [line.rstrip('\n') for line in f]
     with open(scores_path, 'r', encoding='utf-8') as f:

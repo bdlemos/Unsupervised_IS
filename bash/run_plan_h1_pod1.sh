@@ -11,8 +11,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="${ROOT_DIR:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
-RESULTS_DIR="${RESULTS_DIR:-${ROOT_DIR}/results/exp-h1-pod1}"
-DATASETS_DIR="${DATASETS_DIR:-${ROOT_DIR}/datasets}"
+export RESULTS_DIR="${RESULTS_DIR:-${ROOT_DIR}/results/exp-h1-pod1}"
+export DATASETS_DIR="${DATASETS_DIR:-${ROOT_DIR}/datasets}"
 DATASETS_8="${DATASETS_8:-yelp_reviews,trec,webkb,mpqa,sst1,reuters90,ohsumed,20ng}"
 DATASETS_FV="${DATASETS_FV:-ohsumed,reuters90,webkb}"
 MODEL_CONFIG="${MODEL_CONFIG:-modernbert}"

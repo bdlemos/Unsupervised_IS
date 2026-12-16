@@ -9,8 +9,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="${ROOT_DIR:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
-RESULTS_DIR="${RESULTS_DIR:-${ROOT_DIR}/results/exp-h1-pod2}"
-DATASETS_DIR="${DATASETS_DIR:-${ROOT_DIR}/datasets}"
+export RESULTS_DIR="${RESULTS_DIR:-${ROOT_DIR}/results/exp-h1-pod2}"
+export DATASETS_DIR="${DATASETS_DIR:-${ROOT_DIR}/datasets}"
 EL2N_SCORES_DIR="${EL2N_SCORES_DIR:-${ROOT_DIR}/results/exp-g3-el2n/instance_selection/scores}"
 DATASETS="${DATASETS:-yelp_reviews,trec,webkb,mpqa,sst1,reuters90,ohsumed,20ng}"
 MODEL_CONFIG="${MODEL_CONFIG:-modernbert}"

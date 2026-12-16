@@ -226,13 +226,10 @@ def run_bench_biois(datasets_dir: str, datasets: list[str], out_csv: str, n_fold
     rows = []
     machine = socket.gethostname()
     for ds in datasets:
-        args = SimpleNamespace(dataset=ds, datasets_dir=datasets_dir, representation="jina-v5", folds=n_folds)
-        X, y = get_data(args)
-        splits = get_splits(args, X, y)
+        inputdir = os.path.join(datasets_dir, ds, "jina-v5") + os.sep
         fold_times, fold_reds = [], []
         for f in range(n_folds):
-            tr_idx = np.asarray(splits.iloc[f]["train_idxs"], dtype=int)
-            Xf, yf = X[tr_idx], y[tr_idx]
+            Xf, yf, _, _, _ = get_data(inputdir, f)
             t0 = time.perf_counter()
             sel = biois.BIOIS(beta=0.25, theta=0.50, random_state=42)
             sel.select_data(Xf, yf)
@@ -259,9 +256,8 @@ def run_2x2(datasets_dir: str, datasets: list[str], out_dir: str, n_folds: int =
     from src.iSel import factorial_is
     ref_counts = load_reference_counts()
     for ds in datasets:
-        args = SimpleNamespace(dataset=ds, datasets_dir=datasets_dir, representation="jina-v5", folds=n_folds)
-        X, y = get_data(args)
-        splits = get_splits(args, X, y)
+        inputdir = os.path.join(datasets_dir, ds, "jina-v5") + os.sep
+        splits = get_splits(os.path.join(datasets_dir, ds, "splits", f"split_{n_folds}.pkl"))
 
         # 1. E@B: ESAE-IS at biO-IS exact fold count
         tag_eb = "h1-esae-at-bio"
@@ -269,12 +265,14 @@ def run_2x2(datasets_dir: str, datasets: list[str], out_dir: str, n_folds: int =
         if overwrite or not os.path.isfile(pkl_eb):
             tr_g, te_g, loc_l, params = [], [], [], []
             for f in range(n_folds):
-                tr_idx = np.asarray(splits.iloc[f]["train_idxs"], dtype=int)
-                te_idx = np.asarray(splits.iloc[f]["test_idxs"], dtype=int)
+                tr_idx = np.asarray(splits.loc[f].train_idxs, dtype=int)
+                te_idx = np.asarray(splits.loc[f].test_idxs, dtype=int)
+                Xf, yf, _, _, _ = get_data(inputdir, f)
+                assert len(yf) == len(tr_idx), f"{ds} f{f}: jina-v5 rows {len(yf)} != split {len(tr_idx)}"
                 target_k = int(ref_counts[ds]["n_kept_biois"][f])
                 t0 = time.perf_counter()
                 sel = factorial_is.FactorialIS(rate="matched", selection="re", keep_count=target_k, random_state=13)
-                sel.select_data(X[tr_idx], y[tr_idx])
+                sel.select_data(Xf, yf)
                 dt = time.perf_counter() - t0
                 kept_local = np.asarray(sel.sample_indices_, dtype=int)
                 assert len(kept_local) == target_k, f"{ds} f{f} E@B: got {len(kept_local)} != {target_k}"
@@ -301,11 +299,13 @@ def run_2x2(datasets_dir: str, datasets: list[str], out_dir: str, n_folds: int =
         if overwrite or not os.path.isfile(pkl_be):
             tr_g, te_g, loc_l, params = [], [], [], []
             for f in range(n_folds):
-                tr_idx = np.asarray(splits.iloc[f]["train_idxs"], dtype=int)
-                te_idx = np.asarray(splits.iloc[f]["test_idxs"], dtype=int)
+                tr_idx = np.asarray(splits.loc[f].train_idxs, dtype=int)
+                te_idx = np.asarray(splits.loc[f].test_idxs, dtype=int)
+                Xf, yf, _, _, _ = get_data(inputdir, f)
+                assert len(yf) == len(tr_idx), f"{ds} f{f}: jina-v5 rows {len(yf)} != split {len(tr_idx)}"
                 target_k = int(ref_counts[ds]["n_kept_esae_seed1"][f])
                 t0 = time.perf_counter()
-                kept_local, info = biois_select_to_target(X[tr_idx], y[tr_idx], target_keep_count=target_k, random_state=42)
+                kept_local, info = biois_select_to_target(Xf, yf, target_keep_count=target_k, random_state=42)
                 dt = time.perf_counter() - t0
                 tr_g.append(tr_idx[kept_local].tolist())
                 te_g.append(te_idx.tolist())
@@ -333,9 +333,8 @@ def run_fixval(datasets_dir: str, datasets: list[str], out_dir: str, n_folds: in
         if all(os.path.isfile(os.path.join(out_dir, "selection", ds, f"split_{n_folds}_{a}.pkl")) for a in arms) and not overwrite:
             logger.info(f"[fixval] {ds}: all 5 arms exist, skipping.")
             continue
-        args = SimpleNamespace(dataset=ds, datasets_dir=datasets_dir, representation="jina-v5", folds=n_folds)
-        X, y = get_data(args)
-        splits = get_splits(args, X, y)
+        inputdir = os.path.join(datasets_dir, ds, "jina-v5") + os.sep
+        splits = get_splits(os.path.join(datasets_dir, ds, "splits", f"split_{n_folds}.pkl"))
 
         arm_tr = {a: [] for a in arms}
         arm_te = {a: [] for a in arms}
@@ -344,12 +343,14 @@ def run_fixval(datasets_dir: str, datasets: list[str], out_dir: str, n_folds: in
         arm_par = {a: [] for a in arms}
 
         for f in range(n_folds):
-            tr_outer = np.asarray(splits.iloc[f]["train_idxs"], dtype=int)
-            te_outer = np.asarray(splits.iloc[f]["test_idxs"], dtype=int)
-            pool_loc, val_loc = split_fixed_val(y[tr_outer], test_size=0.1, random_state=2018)
+            tr_outer = np.asarray(splits.loc[f].train_idxs, dtype=int)
+            te_outer = np.asarray(splits.loc[f].test_idxs, dtype=int)
+            Xf, yf, _, _, _ = get_data(inputdir, f)
+            assert len(yf) == len(tr_outer), f"{ds} f{f}: jina-v5 rows {len(yf)} != split {len(tr_outer)}"
+            pool_loc, val_loc = split_fixed_val(yf, test_size=0.1, random_state=2018)
             pool_global = tr_outer[pool_loc]
             val_global = tr_outer[val_loc]
-            Xp, yp = X[pool_global], y[pool_global]
+            Xp, yp = Xf[pool_loc], yf[pool_loc]
             n_pool = len(pool_global)
 
             # 1. fv-no-is (full 90% pool)
