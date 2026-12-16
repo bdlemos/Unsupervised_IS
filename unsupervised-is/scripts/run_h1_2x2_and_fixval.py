@@ -275,6 +275,19 @@ def run_2x2(datasets_dir: str, datasets: list[str], out_dir: str, n_folds: int =
                 sel.select_data(Xf, yf)
                 dt = time.perf_counter() - t0
                 kept_local = np.asarray(sel.sample_indices_, dtype=int)
+                # FactorialIS sublinear cluster rounding can differ by +-1..2 docs;
+                # reconcile deterministically by reconstruction error (keep highest RE)
+                # so E@B matches biO-IS's exact fold count.
+                diff = len(kept_local) - target_k
+                if diff > 0:
+                    order = np.argsort(sel.scores_[kept_local], kind="mergesort")
+                    kept_local = np.sort(kept_local[order[diff:]])
+                elif diff < 0:
+                    mask = np.ones(len(yf), dtype=bool)
+                    mask[kept_local] = False
+                    rem_idx = np.flatnonzero(mask)
+                    order = np.argsort(-sel.scores_[rem_idx], kind="mergesort")
+                    kept_local = np.sort(np.concatenate([kept_local, rem_idx[order[:-diff]]]))
                 assert len(kept_local) == target_k, f"{ds} f{f} E@B: got {len(kept_local)} != {target_k}"
                 tr_g.append(tr_idx[kept_local].tolist())
                 te_g.append(te_idx.tolist())
