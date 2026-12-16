@@ -4,7 +4,7 @@ import sys
 import hydra
 from omegaconf import DictConfig
 from conf.CONFIG_CHOICE import CONFIG_NAME, CONFIG_PATH
-from src.utils.utils import get_initialize_config, set_seed_from_config, getdata, save_results, cleanMemory
+from src.utils.utils import get_initialize_config, set_seed_from_config, getdata, get_optional_val, save_results, cleanMemory
 from src.model.general import getClassifier
 from src.utils.combo import rewrite_combo_data_override
 
@@ -21,11 +21,15 @@ def main(exp_dict: DictConfig):
     #for fold in [0]:
 
         X_train, y_train, X_test, y_test = getdata(config, fold)
+        X_val, y_val = get_optional_val(config, fold)
 
         clf = getClassifier(model_config, dataset)
 
         #Training
-        clf.fit(X_train, y_train)
+        if X_val is not None:
+            clf.fit(X_train, y_train, X_val=X_val, y_val=y_val)
+        else:
+            clf.fit(X_train, y_train)
 
         #Predicting
         y_pred_proba = clf.predict_proba(X_test)

@@ -60,8 +60,9 @@ def prep_data(X_train, y_train, X_val=None, y_val=None):
 	X_train, y_train = duplicate_if_necessary(X_train, y_train)
 	
 	to_insert = []
-	print(f"Max Class ={max(y_train)}")
-	for i in range(max(y_train)):
+	max_cls = max(int(max(y_train)), int(max(y_val))) if (X_val is not None and len(X_val) > 0) else int(max(y_train))
+	print(f"Max Class ={max_cls}")
+	for i in range(max_cls + 1):
 		if i not in y_train:
 			to_insert.append(i)
 
@@ -70,7 +71,7 @@ def prep_data(X_train, y_train, X_val=None, y_val=None):
 			X_train = X_train + [" "]*2
 			y_train = np.append(y_train, [ti]*2)
 
-	if X_val:
+	if X_val is not None and len(X_val) > 0:
 		return X_train, y_train, X_val, y_val
 
 	try:
