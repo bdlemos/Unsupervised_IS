@@ -11,14 +11,14 @@ class CustomDataset(torch.utils.data.Dataset):
 	def __init__(self, encodings, labels=None, n_test=0):
 		self.encodings = encodings
 		self.labels = labels
-		if self.labels:
+		if self.labels is not None:
 			self.lenght = len(self.labels)
 		else:
 			self.lenght = n_test
 
 	def __getitem__(self, idx):
 		item = {key: torch.tensor(val[idx]) for key, val in self.encodings.items()}
-		if self.labels:
+		if self.labels is not None:
 			item['labels'] = torch.tensor(self.labels[idx])
 		return item
 
